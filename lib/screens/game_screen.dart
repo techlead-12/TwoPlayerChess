@@ -18,6 +18,7 @@ class _GameScreenState extends State<GameScreen> {
   int? selectedRow;
   int? selectedCol;
   List<Move> validMoves = [];
+  bool _isGameOverDialogShowing = false;
 
   void _onSquareTap(int row, int col) {
     final gameState = Provider.of<GameState>(context, listen: false);
@@ -122,6 +123,7 @@ class _GameScreenState extends State<GameScreen> {
                     gameState.board = ChessBoard.initial();
                     gameState.turn = PieceColor.white;
                     gameState.moveHistory = [];
+                    _isGameOverDialogShowing = false;
                     _clearSelection();
                   },
                 ),
@@ -133,7 +135,8 @@ class _GameScreenState extends State<GameScreen> {
       body: Consumer<GameState>(
         builder: (context, gameState, child) {
           final status = gameState.status;
-          if (status == GameStatus.checkmate || status == GameStatus.stalemate) {
+          if ((status == GameStatus.checkmate || status == GameStatus.stalemate) && !_isGameOverDialogShowing) {
+            _isGameOverDialogShowing = true;
             WidgetsBinding.instance.addPostFrameCallback((_) {
                _showGameOverDialog(status, gameState.turn);
             });

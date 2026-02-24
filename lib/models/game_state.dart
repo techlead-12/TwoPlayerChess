@@ -35,14 +35,22 @@ class GameState extends ChangeNotifier {
     return GameState(board: ChessBoard.initial());
   }
 
+  GameStatus? _cachedStatus;
+  List<Move>? _cachedMoves;
+
   GameStatus get status {
+    if (_cachedStatus != null) return _cachedStatus!;
     final moves = generateLegalMoves(turn);
     if (moves.isEmpty) {
-      if (isInCheck(turn)) return GameStatus.checkmate;
-      return GameStatus.stalemate;
+      if (isInCheck(turn)) {
+        _cachedStatus = GameStatus.checkmate;
+      } else {
+        _cachedStatus = GameStatus.stalemate;
+      }
+    } else {
+      _cachedStatus = GameStatus.playing;
     }
-    // TODO: Insufficient material check
-    return GameStatus.playing;
+    return _cachedStatus!;
   }
 
   bool isInCheck(PieceColor color) {
@@ -76,6 +84,8 @@ class GameState extends ChangeNotifier {
   }
 
   List<Move> generateLegalMoves(PieceColor color) {
+    if (color == turn && _cachedMoves != null) return _cachedMoves!;
+    
     final pseudoMoves = generatePseudoLegalMoves(color);
     final legalMoves = <Move>[];
 
@@ -87,6 +97,8 @@ class GameState extends ChangeNotifier {
         legalMoves.add(move);
       }
     }
+    
+    if (color == turn) _cachedMoves = legalMoves;
     return legalMoves;
   }
 
@@ -141,6 +153,18 @@ class GameState extends ChangeNotifier {
 
   bool _isSquareAttacked(int row, int col, PieceColor colorIAmSafe) {
     final opponentColor = colorIAmSafe == PieceColor.white ? PieceColor.black : PieceColor.white;
+    
+    // Check for pawn attacks specifically (they don't attack like they move)
+    final pawnDir = opponentColor == PieceColor.white ? 1 : -1;
+    for (int dc in [-1, 1]) {
+      final pr = row + pawnDir, pc = col + dc;
+      if (pr >= 0 && pr < 8 && pc >= 0 && pc < 8) {
+        final p = board.getPiece(pr, pc);
+        if (p?.type == PieceType.pawn && p?.color == opponentColor) return true;
+      }
+    }
+
+    // Check for other pieces
     final pseudoMoves = generatePseudoLegalMoves(opponentColor, validateCheck: false);
     for (var move in pseudoMoves) {
       if (move.toRow == row && move.toCol == col) {
@@ -158,30 +182,35 @@ class GameState extends ChangeNotifier {
         // Forward 1
         if (board.getPiece(r + dir, c) == null) {
           if (r + dir == 0 || r + dir == 7) {
-            moves.add(Move(fromRow: r, fromCol: c, toRow: r + dir, toCol: c, flag: MoveFlag.promotion, promotionPiece: PieceType.queen));
+            for (var pt in [PieceType.queen, PieceType.knight, PieceType.rook, PieceType.bishop]) {
+              moves.add(Move(fromRow: r, fromCol: c, toRow: r + dir, toCol: c, flag: MoveFlag.promotion, promotionPiece: pt));
+            }
           } else {
             moves.add(Move(fromRow: r, fromCol: c, toRow: r + dir, toCol: c));
-          }
-          // Forward 2
-          if ((p.color == PieceColor.white && r == 6) || (p.color == PieceColor.black && r == 1)) {
-            if (board.getPiece(r + 2 * dir, c) == null) {
-              moves.add(Move(fromRow: r, fromCol: c, toRow: r + 2 * dir, toCol: c));
+            // Forward 2
+            if ((p.color == PieceColor.white && r == 6) || (p.color == PieceColor.black && r == 1)) {
+              if (board.getPiece(r + 2 * dir, c) == null) {
+                moves.add(Move(fromRow: r, fromCol: c, toRow: r + 2 * dir, toCol: c));
+              }
             }
           }
         }
         // Captures
         for (int dc in [-1, 1]) {
-          final target = board.getPiece(r + dir, c + dc);
+          final tr = r + dir, tc = c + dc;
+          if (tr < 0 || tr >= 8 || tc < 0 || tc >= 8) continue;
+          
+          final target = board.getPiece(tr, tc);
           if (target != null && target.color != p.color) {
-            if (r + dir == 0 || r + dir == 7) {
-            moves.add(Move(fromRow: r, fromCol: c, toRow: r + dir, toCol: c + dc, flag: MoveFlag.promotion, promotionPiece: PieceType.queen));
+            if (tr == 0 || tr == 7) {
+              for (var pt in [PieceType.queen, PieceType.knight, PieceType.rook, PieceType.bishop]) {
+                moves.add(Move(fromRow: r, fromCol: c, toRow: tr, toCol: tc, flag: MoveFlag.promotion, promotionPiece: pt));
+              }
             } else {
-              moves.add(Move(fromRow: r, fromCol: c, toRow: r + dir, toCol: c + dc, flag: MoveFlag.capture));
+              moves.add(Move(fromRow: r, fromCol: c, toRow: tr, toCol: tc, flag: MoveFlag.capture));
             }
-          }
-          // En passant
-          if (r + dir == enPassantRow && c + dc == enPassantCol) {
-            moves.add(Move(fromRow: r, fromCol: c, toRow: r + dir, toCol: c + dc, flag: MoveFlag.enPassant));
+          } else if (tr == enPassantRow && tc == enPassantCol) {
+            moves.add(Move(fromRow: r, fromCol: c, toRow: tr, toCol: tc, flag: MoveFlag.enPassant));
           }
         }
         break;
@@ -333,6 +362,8 @@ class GameState extends ChangeNotifier {
       moveHistory.add(move);
       turn = turn == PieceColor.white ? PieceColor.black : PieceColor.white;
       _redoStack.clear(); // Clear redo stack on new move
+      _cachedStatus = null;
+      _cachedMoves = null;
       notifyListeners();
     }
   }
@@ -362,6 +393,8 @@ class GameState extends ChangeNotifier {
     moveHistory = List.from(state.moveHistory);
     whiteCaptured = List.from(state.whiteCaptured);
     blackCaptured = List.from(state.blackCaptured);
+    _cachedStatus = null;
+    _cachedMoves = null;
   }
 
   bool get canUndo => _undoStack.isNotEmpty;
@@ -372,12 +405,16 @@ class GameState extends ChangeNotifier {
   }
 
   GameState copy() {
-    return GameState(
+    final state = GameState(
       board: board.copy(),
       turn: turn,
       castlingRights: List.from(castlingRights),
       enPassantRow: enPassantRow,
       enPassantCol: enPassantCol,
     );
+    state.moveHistory = List.from(moveHistory);
+    state.whiteCaptured = List.from(whiteCaptured);
+    state.blackCaptured = List.from(blackCaptured);
+    return state;
   }
 }
